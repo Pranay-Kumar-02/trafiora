@@ -64,8 +64,9 @@ def test_pgbench_output_parsing_with_transaction_logs(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_pgbench_fallback_when_binary_missing():
+async def test_pgbench_fallback_when_binary_missing(monkeypatch):
     """Verify that when pgbench binary is absent, graceful simulated fallback executes with honest null p95."""
+    monkeypatch.setattr("apps.api.src.runner.pgbench_runner.shutil.which", lambda _: None)
     runner = PgBenchRunner(pgbench_bin=None)
     assert not runner.is_available
     res = await runner.execute(

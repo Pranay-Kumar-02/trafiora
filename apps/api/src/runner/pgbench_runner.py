@@ -12,6 +12,10 @@ import psycopg
 logger = logging.getLogger(__name__)
 
 
+WIRE_EMULATOR_REASON = (
+    "Target is a wire-protocol emulator; timings do not reflect real PostgreSQL engine performance."
+)
+
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "0.0.0.0"}
 
 
@@ -176,6 +180,21 @@ class PgBenchRunner:
             simulation_reason=None if lat_p95 is not None else "Per-transaction latency logging was unavailable; percentiles are reported as null/unavailable.",
         )
 
+    @staticmethod
+    async def _is_wire_emulator(conninfo: str) -> bool:
+        """Checks whether the target is a wire-protocol emulator. Raises if it is unreachable."""
+        conn = await psycopg.AsyncConnection.connect(conninfo, connect_timeout=3, prepare_threshold=None)
+        try:
+            async with conn.cursor() as cur:
+                await cur.execute("SHOW server_version;")
+                row = await cur.fetchone()
+                version = str(row[0]).lower() if row else ""
+                return "emulator" in version or "mock" in version
+        except Exception:
+            return False
+        finally:
+            await conn.close()
+
     async def execute_native_psycopg_workload(
         self,
         experiment_id: str,
@@ -199,21 +218,8 @@ class PgBenchRunner:
         )
 
         # Probe connectivity first to fail fast if target is unreachable
-        is_wire_emulator = False
         try:
-            probe_conn = await psycopg.AsyncConnection.connect(
-                conninfo, connect_timeout=3, prepare_threshold=None
-            )
-            try:
-                async with probe_conn.cursor() as cur:
-                    await cur.execute("SHOW server_version;")
-                    row = await cur.fetchone()
-                    if row and ("emulator" in str(row[0]).lower() or "mock" in str(row[0]).lower()):
-                        is_wire_emulator = True
-            except Exception:
-                pass
-            finally:
-                await probe_conn.close()
+            is_wire_emulator = await self._is_wire_emulator(conninfo)
         except Exception as probe_err:
             sanitized_err = re.sub(r"password=\S+", "password=***", str(probe_err))
             raise RuntimeError(f"Database target probe failed ({host}:{port}, sslmode={resolved_ssl}): {sanitized_err}") from probe_err
@@ -293,10 +299,7 @@ class PgBenchRunner:
             raw_output=f"Executed {count} genuine statements across {vus} VUs over {duration_s}s ({source})",
             is_simulated=is_wire_emulator,
             measurement_source=source,
-            simulation_reason=(
-                "Target is a wire-protocol emulator; timings do not reflect real PostgreSQL engine performance."
-                if is_wire_emulator else None
-            ),
+            simulation_reason=WIRE_EMULATOR_REASON if is_wire_emulator else None,
         )
 
     async def execute(
@@ -358,7 +361,16 @@ class PgBenchRunner:
                 stderr_text = stderr.decode("utf-8", errors="replace")
 
                 if proc.returncode == 0:
-                    return self.parse_pgbench_output(stdout_text, log_dir=tmp_log_dir)
+                    result = self.parse_pgbench_output(stdout_text, log_dir=tmp_log_dir)
+                    # pgbench cannot tell an emulator from a real engine, so label its results here
+                    if await self._is_wire_emulator(
+                        f"host={host} port={port} dbname={database} user={username} "
+                        f"password={password} application_name={app_name} sslmode={resolved_ssl}"
+                    ):
+                        result.is_simulated = result.is_simulated_fallback = True
+                        result.measurement_source = "WIRE_EMULATOR_SANDBOX"
+                        result.simulation_reason = WIRE_EMULATOR_REASON
+                    return result
                 else:
                     logger.warning("pgbench exited with code %s: %s", proc.returncode, stderr_text)
             except Exception as e:
