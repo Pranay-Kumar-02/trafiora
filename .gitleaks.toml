@@ -1,0 +1,6 @@
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Documented placeholder master key (0123456789abcdef repeated), used in examples and tests"
+regexes = ['''^(0123456789abcdef){4}$''']

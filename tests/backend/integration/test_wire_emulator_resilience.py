@@ -14,6 +14,7 @@ from httpx import AsyncClient, ASGITransport
 
 from apps.api.src.main import app
 from apps.api.src.core.database import init_db
+from apps.api.src.runner.pgbench_runner import PgBenchRunner
 from apps.api.src.schemas.connection import OperationalTier
 from tests.fixtures.disposable_postgres import DisposablePostgresServer
 
@@ -169,3 +170,40 @@ async def test_wire_emulator_protocol_resilience_and_lifecycle() -> None:
         finally:
             if pg_server.is_running:
                 await pg_server.stop()
+
+
+@pytest.mark.asyncio
+async def test_pgbench_results_from_emulator_are_labelled_simulated(monkeypatch) -> None:
+    """A pgbench run against the emulator must not be reported as a real measurement."""
+
+    class FakePgbench:
+        returncode = 0
+
+        async def communicate(self):
+            return b"latency average = 1.0 ms\ntps = 100.0\n", b""
+
+    async def fake_exec(*_args, **_kwargs):
+        return FakePgbench()
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+    pg_server = DisposablePostgresServer(host="127.0.0.1", port=0)
+    await pg_server.start()
+    try:
+        result = await PgBenchRunner(pgbench_bin="pgbench").execute(
+            experiment_id="exp-emulator",
+            host="127.0.0.1",
+            port=pg_server.port,
+            database="disposable_test",
+            username="postgres",
+            password="postgres",
+            vus=1,
+            duration_s=1,
+            query_templates=["SELECT 1;"],
+            ssl_mode="disable",
+        )
+    finally:
+        await pg_server.stop()
+
+    assert result.tps == 100.0
+    assert result.is_simulated is True
+    assert result.measurement_source == "WIRE_EMULATOR_SANDBOX"
