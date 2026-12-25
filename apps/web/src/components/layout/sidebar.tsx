@@ -19,6 +19,7 @@ import {
   Shield,
   ShieldAlert,
   Terminal,
+  UserRound,
   X,
   Zap,
 } from "lucide-react";
@@ -58,6 +59,10 @@ const NAV_GROUPS: NavGroup[] = [
       { name: "Target Connections", href: "/connections", icon: RotateCw },
       { name: "System Settings", href: "/settings", icon: Settings },
     ],
+  },
+  {
+    label: "About",
+    items: [{ name: "Developer", href: "/developer", icon: UserRound }],
   },
 ];
 
@@ -194,6 +199,13 @@ export function Sidebar() {
               <span>Trafiora Core</span>
               <span className="text-[#4E9F8E]">v2.2.0-stable</span>
             </div>
+            <Link
+              href="/developer"
+              onClick={() => setMobileOpen(false)}
+              className="block pt-1 font-sans text-[#929AA6] hover:text-[#E8EAF0] underline underline-offset-2"
+            >
+              Made by Pranay Kumar Vonamala
+            </Link>
           </div>
         ) : (
           <div className="p-2 border-t border-[#202630] flex justify-center text-[10px] font-mono text-[#626C79]">
